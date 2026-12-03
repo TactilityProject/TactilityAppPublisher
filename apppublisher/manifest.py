@@ -2,13 +2,18 @@
 """Reads the manifest.properties of an app and of a packaged .app file"""
 
 import os
+import re
 import tarfile
 import tempfile
+
+# A language tag like "de" or "de-DE", see the translations/<locale>.po files of an app
+LOCALE_PATTERN = re.compile(r"^[a-z]{2,3}(-[A-Z]{2})?$")
 
 
 def read_properties_file(path):
     properties = {}
-    with open(path, "r") as file:
+    # Translated values aren't ASCII
+    with open(path, "r", encoding="utf-8") as file:
         for line in file:
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
@@ -18,6 +23,16 @@ def read_properties_file(path):
                 continue
             properties[key.strip()] = value.strip()
     return properties
+
+def get_translations(manifest, key):
+    """The optional translations of a value: "<key>.<locale>" entries, like "name.de-DE".
+    @return a dict of locale to value, empty when there are none"""
+    prefix = key + "."
+    translations = {}
+    for entry_key, value in manifest.items():
+        if entry_key.startswith(prefix) and LOCALE_PATTERN.match(entry_key[len(prefix):]):
+            translations[entry_key[len(prefix):]] = value
+    return translations
 
 def get_manifest(appPath):
     """Reads the manifest.properties inside a .app file (a tar archive). @return a dict, or None on failure"""

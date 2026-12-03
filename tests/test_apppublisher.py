@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from apppublisher.purge import get_purge_urls, purge
 from apppublisher.s3 import get_endpoint_url, get_upload_args, is_index_file
 from apppublisher.pages import publish_pages
-from apppublisher.release import PAGE_SIZE, get_list_file_name, write_list_pages
+from apppublisher.manifest import get_translations
+from apppublisher.release import PAGE_SIZE, get_list_file_name, get_list_locales, manifest_config_to_flat_json, write_list_pages
 from apppublisher.versions import bump_version
 
 
@@ -27,6 +28,43 @@ def make_app(index, platforms):
 def read(directory, name):
     with open(os.path.join(directory, name)) as file:
         return json.load(file)
+
+
+def make_manifest(**extra):
+    return {
+        "id": "test.app",
+        "version.code": "1",
+        "name": "Clock",
+        "description.short": "Shows the time",
+        **extra,
+    }
+
+
+class TranslationTest(unittest.TestCase):
+    def test_translations_are_collected(self):
+        manifest = make_manifest(**{"name.de-DE": "Uhr", "name.ja": "時計", "description.short.de-DE": "Zeigt die Uhrzeit"})
+        self.assertEqual(get_translations(manifest, "name"), {"de-DE": "Uhr", "ja": "時計"})
+        self.assertEqual(get_translations(manifest, "description.short"), {"de-DE": "Zeigt die Uhrzeit"})
+        # "description.short" is not a translation of "description"
+        self.assertEqual(get_translations(manifest, "description"), {})
+
+    def test_translations_are_in_the_json(self):
+        app_json = manifest_config_to_flat_json(make_manifest(**{"name.ja-JP": "時計"}))
+        self.assertEqual(app_json["appNameTranslations"], {"ja-JP": "時計"})
+        self.assertNotIn("shortDescriptionTranslations", app_json)
+
+    def test_app_name_translations_are_used_for_the_package(self):
+        app_json = manifest_config_to_flat_json(make_manifest(**{"app.0.name.de-DE": "Uhr", "app.0.name.fr-FR": "Horloge", "name.fr-FR": "Pendule"}))
+        self.assertEqual(app_json["appNameTranslations"], {"de-DE": "Uhr", "fr-FR": "Pendule"})
+
+    def test_without_translations_the_json_is_unchanged(self):
+        app_json = manifest_config_to_flat_json(make_manifest())
+        self.assertNotIn("appNameTranslations", app_json)
+
+    def test_too_long_name_is_rejected(self):
+        # 11 characters of 3 bytes each: 33 bytes
+        with self.assertRaises(SystemExit):
+            manifest_config_to_flat_json(make_manifest(**{"name.ja-JP": "時" * 11}))
 
 
 class ReleaseTest(unittest.TestCase):
@@ -57,6 +95,35 @@ class ReleaseTest(unittest.TestCase):
             self.assertTrue(is_index_file(name), name)
         for name in ("test.app.json", "test.app-1.app", "test.app-1-icon.svg"):
             self.assertFalse(is_index_file(name), name)
+
+
+class TranslatedListTest(unittest.TestCase):
+    def make_translated_app(self):
+        app = make_app(1, [])
+        app["appNameTranslations"] = {"de-DE": "Uhr", "ja": "時計"}
+        app["shortDescriptionTranslations"] = {"de-DE": "Zeigt die Uhrzeit"}
+        return app
+
+    def test_locales_are_collected(self):
+        self.assertEqual(get_list_locales([self.make_translated_app(), make_app(2, [])]), ["de-DE", "ja"])
+
+    def test_translated_list_has_translations_and_falls_back(self):
+        apps = [self.make_translated_app(), make_app(2, [])]
+        with tempfile.TemporaryDirectory() as directory:
+            write_list_pages(directory, {}, apps, set(), "esp32s3", "de-DE")
+            page = read(directory, get_list_file_name(1, "esp32s3", "de-DE"))
+            self.assertEqual(page["locale"], "de-DE")
+            items = {item["id"]: item for item in page["apps"]}
+            self.assertEqual((items["test.app001"]["name"], items["test.app001"]["description"]), ("Uhr", "Zeigt die Uhrzeit"))
+            self.assertEqual((items["test.app002"]["name"], items["test.app002"]["description"]), ("App 002", "Test"))
+
+    def test_language_translation_is_used_for_a_region(self):
+        with tempfile.TemporaryDirectory() as directory:
+            write_list_pages(directory, {}, [self.make_translated_app()], set(), "esp32s3", "ja-JP")
+            self.assertEqual(read(directory, get_list_file_name(1, "esp32s3", "ja-JP"))["apps"][0]["name"], "時計")
+
+    def test_translated_list_is_an_index_file(self):
+        self.assertTrue(is_index_file(get_list_file_name(1, "esp32s3", "de-DE")))
 
 
 class S3Test(unittest.TestCase):

@@ -7,7 +7,7 @@ import subprocess
 import sys
 from datetime import datetime, UTC
 
-from .manifest import get_icons, get_manifest
+from .manifest import get_icons, get_manifest, get_translations
 
 
 def get_versioned_file_name(manifest):
@@ -35,6 +35,21 @@ def get_git_commit_hash():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD']).decode('ascii').strip()
 
 SHORT_DESCRIPTION_MAX_LENGTH = 32
+# The size of the name in the firmware (APP_MANIFEST_NAME_LENGTH), in UTF-8 bytes. A launcher tile shows fewer characters.
+NAME_MAX_BYTES = 32
+
+def check_translations(app_id, key, translations, max_length, unit, measure):
+    """Exits when a translated value is empty, too long or has control characters"""
+    for locale, value in translations.items():
+        if not value:
+            print(f"ERROR: {key}.{locale} of {app_id} is empty")
+            sys.exit(1)
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+            print(f"ERROR: {key}.{locale} of {app_id} has control characters")
+            sys.exit(1)
+        if max_length is not None and measure(value) > max_length:
+            print(f"ERROR: {key}.{locale} of {app_id} is {measure(value)} {unit}, at most {max_length} are allowed")
+            sys.exit(1)
 
 def get_requires_ram(manifest):
     """Parse "requires.ram" (whole megabytes with an "M" suffix, e.g. "2M") into megabytes. Absent means 0."""
@@ -61,6 +76,9 @@ def manifest_config_to_flat_json(manifest):
         requires.device.id -> requiresDeviceId (comma-separated list, optional; default [])
         requires.ram -> requiresRam (megabytes, optional; default 0)
         description.short -> shortDescription (required)
+        name.<locale> or app.0.name.<locale> -> appNameTranslations (optional; only when there are any)
+        description.<locale> -> appDescriptionTranslations (optional; only when there are any)
+        description.short.<locale> -> shortDescriptionTranslations (optional; only when there are any)
 
     Unknown/missing values fall back to sensible defaults per requirements.
     """
@@ -77,6 +95,14 @@ def manifest_config_to_flat_json(manifest):
     if len(short_description) > SHORT_DESCRIPTION_MAX_LENGTH:
         print(f"ERROR: description.short of {app_id} is {len(short_description)} characters, at most {SHORT_DESCRIPTION_MAX_LENGTH} are allowed")
         sys.exit(1)
+
+    # The package name, else the name of its first app, which the launcher shows
+    name_translations = {**get_translations(manifest, "app.0.name"), **get_translations(manifest, "name")}
+    check_translations(app_id, "name", name_translations, NAME_MAX_BYTES, "bytes", lambda value: len(value.encode("utf-8")))
+    description_translations = get_translations(manifest, "description")
+    check_translations(app_id, "description", description_translations, None, "", len)
+    short_description_translations = get_translations(manifest, "description.short")
+    check_translations(app_id, "description.short", short_description_translations, SHORT_DESCRIPTION_MAX_LENGTH, "characters", len)
 
     # Coerce version code to int safely
     try:
@@ -96,7 +122,7 @@ def manifest_config_to_flat_json(manifest):
     requires_ram = get_requires_ram(manifest)
 
     filename = get_versioned_file_name(manifest)
-    return {
+    app_json = {
         "appId": app_id,
         "appVersionName": app_version_name,
         "appVersionCode": app_version_code,
@@ -109,14 +135,24 @@ def manifest_config_to_flat_json(manifest):
         "requiresRam": requires_ram,
         "file": filename
     }
+    # Only present when there are translations, so older readers see the same JSON as before
+    for json_key, translations in (
+        ("appNameTranslations", name_translations),
+        ("appDescriptionTranslations", description_translations),
+        ("shortDescriptionTranslations", short_description_translations),
+    ):
+        if translations:
+            app_json[json_key] = translations
+    return app_json
 
 PAGE_SIZE = 20
 SIMULATOR_PLATFORMS = ["linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64"]
 
-def get_list_file_name(page, arch=None):
-    """All apps: index.json, list_2.json, list_3.json and so on. One architecture: list-[arch]-1.json, list-[arch]-2.json and so on"""
+def get_list_file_name(page, arch=None, locale=None):
+    """All apps: index.json, list_2.json, list_3.json and so on. One architecture: list-[arch]-1.json, list-[arch]-2.json and so on.
+    One architecture in a language: list-[arch]-[locale]-1.json and so on."""
     if arch is not None:
-        return f"list-{arch}-{page}.json"
+        return f"list-{arch}-{locale}-{page}.json" if locale is not None else f"list-{arch}-{page}.json"
     return "index.json" if page == 1 else f"list_{page}.json"
 
 def get_details_file_name(app_id):
@@ -126,10 +162,25 @@ def get_icon_file_name(app_id, version_code, mono):
     """The version code is in the name, so a new version of an app has a new icon file, which a cache can't confuse with the old one"""
     return f"{app_id}-{version_code}-icon-mono.svg" if mono else f"{app_id}-{version_code}-icon.svg"
 
-def write_list_pages(app_directory, header, app_jsons, apps_without_icon, arch=None):
+def get_list_locales(app_jsons):
+    """The locales that an app name or short description is translated to, sorted"""
+    locales = set()
+    for app in app_jsons:
+        locales.update(app.get("appNameTranslations", {}))
+        locales.update(app.get("shortDescriptionTranslations", {}))
+    return sorted(locales)
+
+def translate(translations, value, locale):
+    """The translation for the locale ("de-DE"), else for its language ("de"), else the value"""
+    if locale is None:
+        return value
+    return translations.get(locale) or translations.get(locale.split("-")[0]) or value
+
+def write_list_pages(app_directory, header, app_jsons, apps_without_icon, arch=None, locale=None):
     """Write the pages of a list. Items only have what a list needs, with short keys to keep it small.
     A page has no links: its number is page and the last one is pageCount, and the file names follow from those.
     With an arch, the list has the apps that support it. Apps without target platforms support every one.
+    With a locale, the names and descriptions are translated where the app has a translation.
     An app has "icon": false when it has no icon. Without the key, an app is assumed to have one."""
     items = []
     for app in app_jsons:
@@ -137,9 +188,9 @@ def write_list_pages(app_directory, header, app_jsons, apps_without_icon, arch=N
             continue
         item = {
             "id": app["appId"],
-            "name": app["appName"],
+            "name": translate(app.get("appNameTranslations", {}), app["appName"], locale),
             "version": app["appVersionCode"],
-            "description": app["shortDescription"],
+            "description": translate(app.get("shortDescriptionTranslations", {}), app["shortDescription"], locale),
         }
         if app["appId"] in apps_without_icon:
             item["icon"] = False
@@ -148,9 +199,10 @@ def write_list_pages(app_directory, header, app_jsons, apps_without_icon, arch=N
     page_count = max(1, -(-len(items) // PAGE_SIZE))
     for page in range(1, page_count + 1):
         page_items = items[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
-        write_json(os.path.join(app_directory, get_list_file_name(page, arch)), {
+        write_json(os.path.join(app_directory, get_list_file_name(page, arch, locale)), {
             **header,
             **({"arch": arch} if arch is not None else {}),
+            **({"locale": locale} if locale is not None else {}),
             "page": page,
             "pageCount": page_count,
             "appCount": len(items),
@@ -218,6 +270,11 @@ def release(app_directory, sdk_version_path="sdk_version.txt"):
     list_header = {key: value for key, value in output_json.items() if key != "apps"}
     write_list_pages(app_directory, list_header, output_json["apps"], apps_without_icon)
     architectures = sorted({platform for app in output_json["apps"] for platform in app["targetPlatforms"]} | set(SIMULATOR_PLATFORMS))
+    # The lists of an architecture say which translated lists there are, so a device can download the one of its language
+    locales = get_list_locales(output_json["apps"])
+    arch_list_header = {**list_header, "locales": locales} if locales else list_header
     for arch in architectures:
-        write_list_pages(app_directory, list_header, output_json["apps"], apps_without_icon, arch)
+        write_list_pages(app_directory, arch_list_header, output_json["apps"], apps_without_icon, arch)
+        for locale in locales:
+            write_list_pages(app_directory, list_header, output_json["apps"], apps_without_icon, arch, locale)
     return sdk_version
