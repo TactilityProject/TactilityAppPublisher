@@ -32,7 +32,7 @@ jobs:
 What it does:
 
 - Pull requests: checks that every changed app has a higher `version.code` and another `version.name`.
-- Every app folder is built with `tt app build`, a job per platform, in parallel: an ESP32 platform in the ESP-IDF container (with a compiler cache per platform), a simulator platform on a runner of its operating system (`linux-aarch64` is cross-compiled in a container). The packages of an app are merged into one. A matrix has at most 256 jobs.
+- Every app folder is built with `tt app build`. A job per platform builds all apps of that platform, so the checkout and setup happen once per platform: an ESP32 platform in the ESP-IDF container (with a compiler cache), a simulator platform on a runner of its operating system (`linux-aarch64` is cross-compiled in a container, whose image is cached). The packages of an app are merged into one.
 - The packages are bundled into the catalog files. All apps must target the same SDK version.
 - Pushes to `main` publish: to the S3 bucket, and/or to the GitHub Pages site.
 
@@ -45,7 +45,7 @@ Options (`with:`):
 | `tt_path` | `tt.py` | The `tt.py` of the project, relative to its root |
 | `esp_idf_version` | `v6.1` | |
 | `publish_ref` | `refs/heads/main` | Other refs only build |
-| `warm_cache_app` | | An app that targets every platform, built first to fill the compiler cache of the ESP32 platforms and the container image of `linux-aarch64` |
+| `warm_cache_app` | | Unused, kept for existing callers |
 | `bucket`, `prefix` | `tactility`, `apps` | Where files go in the bucket, and the folder in the Pages site |
 | `endpoint_url`, `region` | empty, `auto` | The S3 service, see below |
 
@@ -70,7 +70,7 @@ The workflow and its actions are used at `@main`. Fork the repository or change 
 Python 3.11 or newer. Only the S3 upload needs `pip install boto3`.
 
 ```
-python apppublisher.py matrix [--apps-dir Apps] [--warm-cache-app HelloWorld]
+python apppublisher.py matrix [--apps-dir Apps]
 python apppublisher.py merge downloaded_apps release_files
 python apppublisher.py check-versions [base-ref] [--apps-dir Apps]
 python apppublisher.py bump major|minor|patch [--apps-dir Apps]

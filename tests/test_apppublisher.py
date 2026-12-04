@@ -11,7 +11,7 @@ from apppublisher.purge import get_purge_urls, purge
 from apppublisher.s3 import get_endpoint_url, get_upload_args, is_index_file
 from apppublisher.pages import publish_pages
 from apppublisher.manifest import get_translations
-from apppublisher.matrix import get_jobs, get_matrix, get_warm_jobs
+from apppublisher.matrix import get_jobs, get_matrix
 from apppublisher.merge import merge
 from apppublisher.release import PAGE_SIZE, get_list_file_name, get_list_locales, manifest_config_to_flat_json, write_list_pages
 from apppublisher.versions import bump_version
@@ -151,23 +151,18 @@ def read_package(path):
 
 
 class MatrixTest(unittest.TestCase):
-    def test_every_platform_has_a_job_on_a_runner_of_its_operating_system(self):
-        jobs = get_jobs("Clock", ["esp32", "esp32s3", "linux-aarch64", "linux-x86_64", "macos-arm64"])
-        self.assertEqual([(job["platform"], job["runner"]) for job in jobs], [
-            ("esp32", "ubuntu-latest"),
-            ("esp32s3", "ubuntu-latest"),
-            ("linux-aarch64", "ubuntu-24.04"),
-            ("linux-x86_64", "ubuntu-24.04"),
-            ("macos-arm64", "macos-latest"),
+    def test_a_job_per_platform_with_its_apps_on_a_runner_of_its_operating_system(self):
+        jobs = get_jobs({"Clock": ["esp32", "esp32s3", "linux-aarch64", "macos-arm64"], "Doom": ["esp32s3"]})
+        self.assertEqual([(job["platform"], job["runner"], job["apps"]) for job in jobs], [
+            ("esp32", "ubuntu-latest", "Clock"),
+            ("esp32s3", "ubuntu-latest", "Clock,Doom"),
+            ("linux-aarch64", "ubuntu-24.04", "Clock"),
+            ("macos-arm64", "macos-latest", "Clock"),
         ])
-
-    def test_warm_jobs_are_the_esp_and_container_platforms_of_the_app(self):
-        matrix = {"include": get_jobs("Hello", ["esp32", "linux-aarch64", "linux-x86_64", "macos-arm64"]) + get_jobs("Other", ["esp32s3"])}
-        self.assertEqual([job["platform"] for job in get_warm_jobs(matrix, "Hello")], ["esp32", "linux-aarch64"])
 
     def test_unknown_simulator_platform_fails(self):
         with self.assertRaises(ValueError):
-            get_jobs("Tool", ["linux-riscv64"])
+            get_jobs({"Tool": ["linux-riscv64"]})
 
     def test_all_means_the_platforms_of_the_sdk(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -176,7 +171,7 @@ class MatrixTest(unittest.TestCase):
                 with open(os.path.join(directory, name, "manifest.properties"), "w") as file:
                     file.write(f"target.sdk=1.0.0\ntarget.platforms={platforms}\n")
             matrix = get_matrix(directory, lambda version: ["esp32", "linux-x86_64"])
-            self.assertEqual([(job["app_name"], job["platform"]) for job in matrix["include"]], [("A", "esp32"), ("A", "linux-x86_64"), ("B", "esp32p4")])
+            self.assertEqual([(job["platform"], job["apps"]) for job in matrix["include"]], [("esp32", "A"), ("esp32p4", "B"), ("linux-x86_64", "A")])
 
 
 class MergeTest(unittest.TestCase):
@@ -184,10 +179,10 @@ class MergeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = os.path.join(directory, "downloaded")
             common = {"manifest.properties": b"id=test", "icon.svg": b"<svg/>"}
-            write_package(os.path.join(source, "A-esp32", "test.app"), {**common, "bin/esp32/a.elf": b"esp32"})
-            write_package(os.path.join(source, "A-esp32s3", "test.app"), {**common, "bin/esp32s3/a.elf": b"esp32s3"})
-            write_package(os.path.join(source, "A-macos-arm64", "test.app"), {**common, "bin/macos-arm64/a.so": b"macos"})
-            write_package(os.path.join(source, "B-esp32", "other.app"), {"manifest.properties": b"id=other"})
+            write_package(os.path.join(source, "packages-esp32", "test.app"), {**common, "bin/esp32/a.elf": b"esp32"})
+            write_package(os.path.join(source, "packages-esp32s3", "test.app"), {**common, "bin/esp32s3/a.elf": b"esp32s3"})
+            write_package(os.path.join(source, "packages-macos-arm64", "test.app"), {**common, "bin/macos-arm64/a.so": b"macos"})
+            write_package(os.path.join(source, "packages-esp32", "other.app"), {"manifest.properties": b"id=other"})
             output = os.path.join(directory, "release")
             merge(source, output)
             self.assertEqual(sorted(os.listdir(output)), ["other.app", "test.app"])

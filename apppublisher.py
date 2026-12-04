@@ -18,9 +18,8 @@ def main():
     parser = argparse.ArgumentParser(prog="apppublisher", description="Publishes Tactility apps to an S3 compatible bucket or to GitHub Pages")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    command = commands.add_parser("matrix", help="print a GitHub Actions matrix with the build jobs of the apps of the project")
+    command = commands.add_parser("matrix", help="print a GitHub Actions matrix with a build job per platform, with the apps of that platform")
     command.add_argument("--apps-dir", default="Apps")
-    command.add_argument("--warm-cache-app", default="", help="also print warm_platforms: the ESP32 platforms of this app")
 
     command = commands.add_parser("merge", help="merge the .app files that were built per platform into one per app")
     command.add_argument("source_directory", help="searched recursively for .app files")
@@ -62,7 +61,7 @@ def main():
 
     args = parser.parse_args()
     if args.command == "matrix":
-        matrix(args.apps_dir, args.warm_cache_app)
+        matrix(args.apps_dir)
     elif args.command == "merge":
         merge(args.source_directory, args.output_directory)
     elif args.command == "check-versions":

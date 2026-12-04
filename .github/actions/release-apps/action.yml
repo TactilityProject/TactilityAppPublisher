@@ -12,7 +12,7 @@ runs:
       uses: actions/download-artifact@v4
       with:
         path: downloaded_apps
-    # An app is built per platform (see the build-app action), so its packages are merged into one
+    # An app is built per platform (see the build-platform action), so its packages are merged into one
     - name: 'Merge apps into release_files/'
       shell: bash
       run: python "${{ github.action_path }}/../../../apppublisher.py" merge downloaded_apps release_files

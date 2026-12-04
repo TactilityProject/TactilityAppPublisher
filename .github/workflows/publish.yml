@@ -25,7 +25,7 @@ on:
         type: string
         default: refs/heads/main
       warm_cache_app:
-        description: An app to build first, so the others restore its compiler cache. Pick one that targets every ESP32 platform.
+        description: Unused. A job per platform builds all apps, so it fills its own caches.
         type: string
         default: ''
       bucket:
@@ -84,7 +84,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
-      warm_matrix: ${{ steps.set-matrix.outputs.warm_matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,51 +94,25 @@ jobs:
           path: .apppublisher
           persist-credentials: false
       - id: set-matrix
-        env:
-          WARM_CACHE_APP: ${{ inputs.warm_cache_app }}
-        run: python3 .apppublisher/apppublisher.py matrix --apps-dir "${{ inputs.apps_dir }}" --warm-cache-app "$WARM_CACHE_APP"
-  # Builds an app first, a job per platform, so the jobs of the others restore its caches: the compiler cache of
-  # an ESP32 platform and the container image of a cross-compiled platform (linux-aarch64)
-  WarmBuildCache:
-    name: WarmBuildCache (${{ matrix.platform }})
+        run: python3 .apppublisher/apppublisher.py matrix --apps-dir "${{ inputs.apps_dir }}"
+  # A job per platform, which builds all apps of that platform: the checkout, the ESP-IDF container and the SDK
+  # download happen once per platform. A simulator platform runs on a runner of its operating system.
+  Build:
+    name: Build (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     needs: [GenerateAppMatrix]
-    # warm_matrix is empty when the app has no platform that fills a cache
-    if: inputs.warm_cache_app != '' && needs.GenerateAppMatrix.outputs.warm_matrix != ''
     strategy:
-      matrix: ${{ fromJSON(needs.GenerateAppMatrix.outputs.warm_matrix) }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: TactilityProject/TactilityAppPublisher/.github/actions/build-app@main
-        with:
-          app_name: ${{ inputs.warm_cache_app }}
-          apps_dir: ${{ inputs.apps_dir }}
-          tt_path: ${{ inputs.tt_path }}
-          platform: ${{ matrix.platform }}
-          esp_idf_version: ${{ inputs.esp_idf_version }}
-          save_cache: 'true'
-          # The Build matrix builds this app too and uploads its artifact
-          upload_artifact: 'false'
-  # A job per app and platform, all in parallel. A simulator platform runs on a runner of its operating system.
-  Build:
-    name: Build (${{ matrix.app_name }}, ${{ matrix.platform }})
-    runs-on: ${{ matrix.runner }}
-    needs: [GenerateAppMatrix, WarmBuildCache]
-    if: ${{ !cancelled() && !failure() }}
-    strategy:
+      # A failed platform doesn't cancel the others, so a run shows every failure
+      fail-fast: false
       matrix: ${{ fromJSON(needs.GenerateAppMatrix.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      # The action checks out the repository
+      - uses: TactilityProject/TactilityAppPublisher/.github/actions/build-platform@main
         with:
-          persist-credentials: false
-      - uses: TactilityProject/TactilityAppPublisher/.github/actions/build-app@main
-        with:
-          app_name: ${{ matrix.app_name }}
+          platform: ${{ matrix.platform }}
+          apps: ${{ matrix.apps }}
           apps_dir: ${{ inputs.apps_dir }}
           tt_path: ${{ inputs.tt_path }}
-          platform: ${{ matrix.platform }}
           esp_idf_version: ${{ inputs.esp_idf_version }}
   Bundle:
     runs-on: ubuntu-latest
