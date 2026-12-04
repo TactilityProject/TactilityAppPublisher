@@ -23,7 +23,7 @@ inputs:
     required: false
     default: v6.1
   save_cache:
-    description: Save the ESP-IDF/SDK compiler cache of the platform after building (one job per platform and run should do this)
+    description: Save the ESP-IDF/SDK compiler cache, or the container image of a cross-compiled platform, after building (one job per platform and run should do this)
     required: false
     default: 'false'
   upload_artifact:
@@ -43,9 +43,11 @@ runs:
       env:
         PLATFORM: ${{ inputs.platform }}
       run: |
+        # tt cross-compiles linux-aarch64 in a container, whose image is cached (see "apppublisher.py matrix")
         case "$PLATFORM" in
-          linux-*|macos-*) echo "simulator=true" >> "$GITHUB_OUTPUT" ;;
-          *) echo "simulator=false" >> "$GITHUB_OUTPUT" ;;
+          linux-aarch64) echo "simulator=true" >> "$GITHUB_OUTPUT"; echo "container=true" >> "$GITHUB_OUTPUT" ;;
+          linux-*|macos-*) echo "simulator=true" >> "$GITHUB_OUTPUT"; echo "container=false" >> "$GITHUB_OUTPUT" ;;
+          *) echo "simulator=false" >> "$GITHUB_OUTPUT"; echo "container=false" >> "$GITHUB_OUTPUT" ;;
         esac
     # After checkout, which cleans the workspace. The SDK compiles its ESP-IDF/SDK parts through
     # ccache, in .ccache/<platform>. Every platform has its own cache, as the platforms build in parallel jobs.
@@ -84,12 +86,44 @@ runs:
       if: steps.type.outputs.simulator == 'true' && runner.os == 'macOS'
       shell: bash
       run: brew install ninja
-    # tt cross-compiles linux-aarch64 in a container, whose sysroot stage runs arm64 packages
+    # The container's sysroot stage runs arm64 packages
     - name: 'Setup QEMU'
-      if: inputs.platform == 'linux-aarch64'
+      if: steps.type.outputs.container == 'true'
       uses: docker/setup-qemu-action@v3
       with:
         platforms: arm64
+    # Building the container image takes minutes, as QEMU runs its sysroot stage, so the warm cache job saves it
+    # and the other jobs load it. tt then finds the image and doesn't build it. The image is of an SDK build:
+    # a republished SDK (e.g. a -dev version) has another git commit, so it gets a new image.
+    - name: 'Container image cache key'
+      id: image
+      if: steps.type.outputs.container == 'true'
+      shell: bash
+      env:
+        MANIFEST: ${{ inputs.apps_dir }}/${{ inputs.app_name }}/manifest.properties
+        PLATFORM: ${{ inputs.platform }}
+        CDN_URL: ${{ env.TT_CDN || 'https://cdn.tactilityproject.org' }}
+      run: |
+        version=$(sed -n 's/^target\.sdk=//p' "$MANIFEST" | tr -d '\r')
+        commit=$(curl -fsSL -A apppublisher "$CDN_URL/sdk/$version/index.json" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("gitCommit", ""))')
+        # The engine that tt picks
+        if command -v podman > /dev/null; then engine=podman; else engine=docker; fi
+        echo "key=container-$PLATFORM-$version-$commit" >> "$GITHUB_OUTPUT"
+        echo "image=tactility-sdk-$PLATFORM:$version" >> "$GITHUB_OUTPUT"
+        echo "engine=$engine" >> "$GITHUB_OUTPUT"
+    - name: 'Restore container image'
+      id: restore-image
+      if: steps.type.outputs.container == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: .container-image
+        key: ${{ steps.image.outputs.key }}
+    - name: 'Load container image'
+      if: steps.type.outputs.container == 'true' && steps.restore-image.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        ENGINE: ${{ steps.image.outputs.engine }}
+      run: $ENGINE load -i .container-image/image.tar
     - name: 'Build simulator platform'
       if: steps.type.outputs.simulator == 'true'
       shell: bash
@@ -98,6 +132,19 @@ runs:
         TT_PATH: ${{ github.workspace }}/${{ inputs.tt_path }}
         PLATFORM: ${{ inputs.platform }}
       run: python "$TT_PATH" app build -a "$PLATFORM"
+    - name: 'Export container image'
+      if: steps.type.outputs.container == 'true' && inputs.save_cache == 'true' && steps.restore-image.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        ENGINE: ${{ steps.image.outputs.engine }}
+        IMAGE: ${{ steps.image.outputs.image }}
+      run: mkdir -p .container-image && $ENGINE save -o .container-image/image.tar "$IMAGE"
+    - name: 'Save container image'
+      if: steps.type.outputs.container == 'true' && inputs.save_cache == 'true' && steps.restore-image.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .container-image
+        key: ${{ steps.image.outputs.key }}
     - name: 'Upload Artifact'
       if: inputs.upload_artifact == 'true'
       uses: actions/upload-artifact@v4

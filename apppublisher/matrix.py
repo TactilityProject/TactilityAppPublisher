@@ -29,6 +29,10 @@ SIMULATOR_RUNNERS = {
 }
 
 
+# Simulator platforms that tt cross-compiles in a container. The warm cache job builds its image once, for the other jobs.
+CONTAINER_PLATFORMS = ("linux-aarch64",)
+
+
 def is_simulator_platform(platform):
     return platform.startswith(("linux-", "macos-"))
 
@@ -89,18 +93,22 @@ def get_matrix(apps_dir, sdk_platforms=None):
     return {"include": jobs}
 
 
-def get_esp_platforms(matrix_json, app_name):
-    """The ESP32 platforms of an app in the matrix"""
-    return [job["platform"] for job in matrix_json["include"] if job["app_name"] == app_name and not is_simulator_platform(job["platform"])]
+def get_warm_jobs(matrix_json, app_name):
+    """The jobs of an app that fill a cache for the jobs of the other apps: its ESP32 platforms (compiler cache)
+    and the platforms that are cross-compiled in a container (container image)"""
+    return [job for job in matrix_json["include"]
+            if job["app_name"] == app_name and (not is_simulator_platform(job["platform"]) or job["platform"] in CONTAINER_PLATFORMS)]
 
 
 def matrix(apps_dir, warm_cache_app=None):
     """Prints the matrix, or writes it to the GITHUB_OUTPUT file when that is set.
-    With a warm cache app, warm_platforms has the ESP32 platforms of that app, as a JSON list."""
+    With a warm cache app, warm_matrix has the jobs of that app that fill a cache (see get_warm_jobs()), or is empty."""
     matrix_json = get_matrix(apps_dir)
     outputs = {"matrix": json.dumps(matrix_json)}
     if warm_cache_app:
-        outputs["warm_platforms"] = json.dumps(get_esp_platforms(matrix_json, warm_cache_app))
+        warm_jobs = get_warm_jobs(matrix_json, warm_cache_app)
+        # Empty without jobs, as a matrix needs at least one
+        outputs["warm_matrix"] = json.dumps({"include": warm_jobs}) if warm_jobs else ""
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
         with open(github_output, "a") as file:

@@ -84,7 +84,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
-      warm_platforms: ${{ steps.set-matrix.outputs.warm_platforms }}
+      warm_matrix: ${{ steps.set-matrix.outputs.warm_matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,15 +98,16 @@ jobs:
         env:
           WARM_CACHE_APP: ${{ inputs.warm_cache_app }}
         run: python3 .apppublisher/apppublisher.py matrix --apps-dir "${{ inputs.apps_dir }}" --warm-cache-app "$WARM_CACHE_APP"
-  # Builds the ESP32 platforms of an app first, a job per platform, so the ESP32 jobs of the others restore its compiler cache
+  # Builds an app first, a job per platform, so the jobs of the others restore its caches: the compiler cache of
+  # an ESP32 platform and the container image of a cross-compiled platform (linux-aarch64)
   WarmBuildCache:
     name: WarmBuildCache (${{ matrix.platform }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     needs: [GenerateAppMatrix]
-    if: inputs.warm_cache_app != '' && needs.GenerateAppMatrix.outputs.warm_platforms != '[]'
+    # warm_matrix is empty when the app has no platform that fills a cache
+    if: inputs.warm_cache_app != '' && needs.GenerateAppMatrix.outputs.warm_matrix != ''
     strategy:
-      matrix:
-        platform: ${{ fromJSON(needs.GenerateAppMatrix.outputs.warm_platforms || '[]') }}
+      matrix: ${{ fromJSON(needs.GenerateAppMatrix.outputs.warm_matrix) }}
     steps:
       - uses: actions/checkout@v4
         with:

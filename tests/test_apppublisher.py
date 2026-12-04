@@ -11,7 +11,7 @@ from apppublisher.purge import get_purge_urls, purge
 from apppublisher.s3 import get_endpoint_url, get_upload_args, is_index_file
 from apppublisher.pages import publish_pages
 from apppublisher.manifest import get_translations
-from apppublisher.matrix import get_jobs, get_matrix
+from apppublisher.matrix import get_jobs, get_matrix, get_warm_jobs
 from apppublisher.merge import merge
 from apppublisher.release import PAGE_SIZE, get_list_file_name, get_list_locales, manifest_config_to_flat_json, write_list_pages
 from apppublisher.versions import bump_version
@@ -160,6 +160,10 @@ class MatrixTest(unittest.TestCase):
             ("linux-x86_64", "ubuntu-24.04"),
             ("macos-arm64", "macos-latest"),
         ])
+
+    def test_warm_jobs_are_the_esp_and_container_platforms_of_the_app(self):
+        matrix = {"include": get_jobs("Hello", ["esp32", "linux-aarch64", "linux-x86_64", "macos-arm64"]) + get_jobs("Other", ["esp32s3"])}
+        self.assertEqual([job["platform"] for job in get_warm_jobs(matrix, "Hello")], ["esp32", "linux-aarch64"])
 
     def test_unknown_simulator_platform_fails(self):
         with self.assertRaises(ValueError):

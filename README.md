@@ -45,7 +45,7 @@ Options (`with:`):
 | `tt_path` | `tt.py` | The `tt.py` of the project, relative to its root |
 | `esp_idf_version` | `v6.1` | |
 | `publish_ref` | `refs/heads/main` | Other refs only build |
-| `warm_cache_app` | | An app that targets every ESP32 platform, built first to fill the compiler cache |
+| `warm_cache_app` | | An app that targets every platform, built first to fill the compiler cache of the ESP32 platforms and the container image of `linux-aarch64` |
 | `bucket`, `prefix` | `tactility`, `apps` | Where files go in the bucket, and the folder in the Pages site |
 | `endpoint_url`, `region` | empty, `auto` | The S3 service, see below |
 
