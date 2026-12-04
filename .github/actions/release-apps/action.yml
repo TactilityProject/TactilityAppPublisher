@@ -12,11 +12,10 @@ runs:
       uses: actions/download-artifact@v4
       with:
         path: downloaded_apps
-    - name: 'Copy apps to release_files/'
+    # An app is built per platform (see the build-app action), so its packages are merged into one
+    - name: 'Merge apps into release_files/'
       shell: bash
-      run: |
-        mkdir -p release_files
-        rsync -av downloaded_apps/*/*.app release_files/
+      run: python "${{ github.action_path }}/../../../apppublisher.py" merge downloaded_apps release_files
     - name: 'Create the release files'
       id: release
       shell: bash

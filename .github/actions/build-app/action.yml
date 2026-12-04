@@ -12,16 +12,22 @@ inputs:
     description: The tt.py of the project, relative to the apps folder's parent (the repository root)
     required: false
     default: tt.py
+  platform:
+    description: >-
+      The platform to build (see "apppublisher.py matrix"). An ESP32 platform (e.g. esp32s3) is built in the ESP-IDF container,
+      a simulator platform (e.g. macos-arm64) on this runner, which must be of its operating system.
+      The package has this platform only: the release merges the packages of an app.
+    required: true
   esp_idf_version:
     description: The ESP-IDF version to build with
     required: false
     default: v6.1
   save_cache:
-    description: Save the ESP-IDF/SDK compiler cache after building (one job per run should do this)
+    description: Save the ESP-IDF/SDK compiler cache of the platform after building (one job per platform and run should do this)
     required: false
     default: 'false'
   upload_artifact:
-    description: Upload the built app as a workflow artifact (artifact names must be unique per run)
+    description: Upload the built package as a workflow artifact (artifact names must be unique per run)
     required: false
     default: 'true'
 
@@ -31,15 +37,28 @@ runs:
     - uses: actions/checkout@v4
       with:
         submodules: recursive
+    - name: 'Detect platform type'
+      id: type
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        case "$PLATFORM" in
+          linux-*|macos-*) echo "simulator=true" >> "$GITHUB_OUTPUT" ;;
+          *) echo "simulator=false" >> "$GITHUB_OUTPUT" ;;
+        esac
     # After checkout, which cleans the workspace. The SDK compiles its ESP-IDF/SDK parts through
-    # ccache, in .ccache/<platform>. The newest cache of any earlier run is restored.
+    # ccache, in .ccache/<platform>. Every platform has its own cache, as the platforms build in parallel jobs.
+    # The newest cache of the platform of any earlier run is restored.
     - name: 'Restore compiler cache'
+      if: steps.type.outputs.simulator == 'false'
       uses: actions/cache/restore@v4
       with:
         path: .ccache
-        key: ccache-idf-${{ inputs.esp_idf_version }}-${{ github.run_id }}
-        restore-keys: ccache-idf-${{ inputs.esp_idf_version }}-
+        key: ccache-idf-${{ inputs.esp_idf_version }}-${{ inputs.platform }}-${{ github.run_id }}
+        restore-keys: ccache-idf-${{ inputs.esp_idf_version }}-${{ inputs.platform }}-
     - name: 'Build'
+      if: steps.type.outputs.simulator == 'false'
       uses: espressif/esp-idf-ci-action@v1
       with:
         esp_idf_version: ${{ inputs.esp_idf_version }}
@@ -48,19 +67,43 @@ runs:
         # The default environment variable is set to "esp32" by the GitHub Action
         # tt runs in the app's folder, so it uses the SDK version of this app's manifest
         # TACTILITY_CCACHE_DIR points the SDK's compiler cache into the workspace, so it can be cached
-        command: 'export IDF_TARGET= && export TACTILITY_CCACHE_DIR="$(pwd)/.ccache" && root="$(pwd)" && cd ${{ inputs.apps_dir }}/${{ inputs.app_name }} && python "$root/${{ inputs.tt_path }}" app build && (for d in "$TACTILITY_CCACHE_DIR"/*/; do [ -d "$d" ] && echo "ccache $d" && ccache -d "$d" -s; done; true)'
+        command: 'export IDF_TARGET= && export TACTILITY_CCACHE_DIR="$(pwd)/.ccache" && root="$(pwd)" && cd ${{ inputs.apps_dir }}/${{ inputs.app_name }} && python "$root/${{ inputs.tt_path }}" app build -a "${{ inputs.platform }}" && (for d in "$TACTILITY_CCACHE_DIR"/*/; do [ -d "$d" ] && echo "ccache $d" && ccache -d "$d" -s; done; true)'
     - name: 'Save compiler cache'
-      if: inputs.save_cache == 'true'
+      if: steps.type.outputs.simulator == 'false' && inputs.save_cache == 'true'
       uses: actions/cache/save@v4
       with:
         path: .ccache
-        key: ccache-idf-${{ inputs.esp_idf_version }}-${{ github.run_id }}
+        key: ccache-idf-${{ inputs.esp_idf_version }}-${{ inputs.platform }}-${{ github.run_id }}
+    # A simulator platform is built on a runner of its operating system, like the SDK jobs of the firmware
+    - name: 'Setup Python'
+      if: steps.type.outputs.simulator == 'true'
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.x'
+    - name: 'Install Ninja'
+      if: steps.type.outputs.simulator == 'true' && runner.os == 'macOS'
+      shell: bash
+      run: brew install ninja
+    # tt cross-compiles linux-aarch64 in a container, whose sysroot stage runs arm64 packages
+    - name: 'Setup QEMU'
+      if: inputs.platform == 'linux-aarch64'
+      uses: docker/setup-qemu-action@v3
+      with:
+        platforms: arm64
+    - name: 'Build simulator platform'
+      if: steps.type.outputs.simulator == 'true'
+      shell: bash
+      working-directory: ${{ inputs.apps_dir }}/${{ inputs.app_name }}
+      env:
+        TT_PATH: ${{ github.workspace }}/${{ inputs.tt_path }}
+        PLATFORM: ${{ inputs.platform }}
+      run: python "$TT_PATH" app build -a "$PLATFORM"
     - name: 'Upload Artifact'
       if: inputs.upload_artifact == 'true'
       uses: actions/upload-artifact@v4
       with:
-        name: ${{ inputs.app_name }}
         # The built package is named after the app's manifest id (e.g. tactility.helloworld),
         # not the app folder name, so this is a glob
+        name: ${{ inputs.app_name }}-${{ inputs.platform }}
         path: ${{ inputs.apps_dir }}/${{ inputs.app_name }}/build/*.app
         retention-days: 30

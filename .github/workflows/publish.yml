@@ -84,6 +84,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      warm_platforms: ${{ steps.set-matrix.outputs.warm_platforms }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -94,10 +95,18 @@ jobs:
           path: .apppublisher
           persist-credentials: false
       - id: set-matrix
-        run: python3 .apppublisher/apppublisher.py matrix --apps-dir "${{ inputs.apps_dir }}"
+        env:
+          WARM_CACHE_APP: ${{ inputs.warm_cache_app }}
+        run: python3 .apppublisher/apppublisher.py matrix --apps-dir "${{ inputs.apps_dir }}" --warm-cache-app "$WARM_CACHE_APP"
+  # Builds the ESP32 platforms of an app first, a job per platform, so the ESP32 jobs of the others restore its compiler cache
   WarmBuildCache:
+    name: WarmBuildCache (${{ matrix.platform }})
     runs-on: ubuntu-latest
-    if: inputs.warm_cache_app != ''
+    needs: [GenerateAppMatrix]
+    if: inputs.warm_cache_app != '' && needs.GenerateAppMatrix.outputs.warm_platforms != '[]'
+    strategy:
+      matrix:
+        platform: ${{ fromJSON(needs.GenerateAppMatrix.outputs.warm_platforms || '[]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,12 +116,15 @@ jobs:
           app_name: ${{ inputs.warm_cache_app }}
           apps_dir: ${{ inputs.apps_dir }}
           tt_path: ${{ inputs.tt_path }}
+          platform: ${{ matrix.platform }}
           esp_idf_version: ${{ inputs.esp_idf_version }}
           save_cache: 'true'
           # The Build matrix builds this app too and uploads its artifact
           upload_artifact: 'false'
+  # A job per app and platform, all in parallel. A simulator platform runs on a runner of its operating system.
   Build:
-    runs-on: ubuntu-latest
+    name: Build (${{ matrix.app_name }}, ${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
     needs: [GenerateAppMatrix, WarmBuildCache]
     if: ${{ !cancelled() && !failure() }}
     strategy:
@@ -126,6 +138,7 @@ jobs:
           app_name: ${{ matrix.app_name }}
           apps_dir: ${{ inputs.apps_dir }}
           tt_path: ${{ inputs.tt_path }}
+          platform: ${{ matrix.platform }}
           esp_idf_version: ${{ inputs.esp_idf_version }}
   Bundle:
     runs-on: ubuntu-latest

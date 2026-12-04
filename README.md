@@ -32,7 +32,7 @@ jobs:
 What it does:
 
 - Pull requests: checks that every changed app has a higher `version.code` and another `version.name`.
-- Every app folder is built with `tt app build` (one matrix job per app, with a compiler cache).
+- Every app folder is built with `tt app build`, a job per platform, in parallel: an ESP32 platform in the ESP-IDF container (with a compiler cache per platform), a simulator platform on a runner of its operating system (`linux-aarch64` is cross-compiled in a container). The packages of an app are merged into one. A matrix has at most 256 jobs.
 - The packages are bundled into the catalog files. All apps must target the same SDK version.
 - Pushes to `main` publish: to the S3 bucket, and/or to the GitHub Pages site.
 
@@ -70,7 +70,8 @@ The workflow and its actions are used at `@main`. Fork the repository or change 
 Python 3.11 or newer. Only the S3 upload needs `pip install boto3`.
 
 ```
-python apppublisher.py matrix [--apps-dir Apps]
+python apppublisher.py matrix [--apps-dir Apps] [--warm-cache-app HelloWorld]
+python apppublisher.py merge downloaded_apps release_files
 python apppublisher.py check-versions [base-ref] [--apps-dir Apps]
 python apppublisher.py bump major|minor|patch [--apps-dir Apps]
 python apppublisher.py release <folder with .app files>

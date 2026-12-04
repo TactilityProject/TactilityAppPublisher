@@ -7,6 +7,7 @@ import sys
 
 from apppublisher.s3 import DEFAULT_BUCKET, DEFAULT_PREFIX, DEFAULT_REGION, publish_s3
 from apppublisher.matrix import matrix
+from apppublisher.merge import merge
 from apppublisher.pages import publish_pages
 from apppublisher.purge import DEFAULT_BASE_URL, purge
 from apppublisher.release import release
@@ -17,8 +18,13 @@ def main():
     parser = argparse.ArgumentParser(prog="apppublisher", description="Publishes Tactility apps to an S3 compatible bucket or to GitHub Pages")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    command = commands.add_parser("matrix", help="print a GitHub Actions matrix with the apps of the project")
+    command = commands.add_parser("matrix", help="print a GitHub Actions matrix with the build jobs of the apps of the project")
     command.add_argument("--apps-dir", default="Apps")
+    command.add_argument("--warm-cache-app", default="", help="also print warm_platforms: the ESP32 platforms of this app")
+
+    command = commands.add_parser("merge", help="merge the .app files that were built per platform into one per app")
+    command.add_argument("source_directory", help="searched recursively for .app files")
+    command.add_argument("output_directory")
 
     command = commands.add_parser("check-versions", help="check that changed apps have a bumped version")
     command.add_argument("base_ref", nargs="?", default="main")
@@ -56,7 +62,9 @@ def main():
 
     args = parser.parse_args()
     if args.command == "matrix":
-        matrix(args.apps_dir)
+        matrix(args.apps_dir, args.warm_cache_app)
+    elif args.command == "merge":
+        merge(args.source_directory, args.output_directory)
     elif args.command == "check-versions":
         sys.exit(check(args.base_ref, args.apps_dir))
     elif args.command == "bump":

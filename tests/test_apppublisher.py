@@ -11,6 +11,8 @@ from apppublisher.purge import get_purge_urls, purge
 from apppublisher.s3 import get_endpoint_url, get_upload_args, is_index_file
 from apppublisher.pages import publish_pages
 from apppublisher.manifest import get_translations
+from apppublisher.matrix import get_jobs, get_matrix
+from apppublisher.merge import merge
 from apppublisher.release import PAGE_SIZE, get_list_file_name, get_list_locales, manifest_config_to_flat_json, write_list_pages
 from apppublisher.versions import bump_version
 
@@ -124,6 +126,78 @@ class TranslatedListTest(unittest.TestCase):
 
     def test_translated_list_is_an_index_file(self):
         self.assertTrue(is_index_file(get_list_file_name(1, "esp32s3", "de-DE")))
+
+
+def write_package(path, files):
+    """A package like tt makes: folders before their contents"""
+    import io, tarfile
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with tarfile.open(path, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        folders = sorted({os.path.dirname(name) for name in files if os.path.dirname(name)})
+        for folder in folders:
+            info = tarfile.TarInfo(folder + "/")
+            info.type = tarfile.DIRTYPE
+            tar.addfile(info)
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+
+def read_package(path):
+    import tarfile
+    with tarfile.open(path) as tar:
+        return {info.name: tar.extractfile(info).read() for info in tar.getmembers() if info.isfile()}
+
+
+class MatrixTest(unittest.TestCase):
+    def test_every_platform_has_a_job_on_a_runner_of_its_operating_system(self):
+        jobs = get_jobs("Clock", ["esp32", "esp32s3", "linux-aarch64", "linux-x86_64", "macos-arm64"])
+        self.assertEqual([(job["platform"], job["runner"]) for job in jobs], [
+            ("esp32", "ubuntu-latest"),
+            ("esp32s3", "ubuntu-latest"),
+            ("linux-aarch64", "ubuntu-24.04"),
+            ("linux-x86_64", "ubuntu-24.04"),
+            ("macos-arm64", "macos-latest"),
+        ])
+
+    def test_unknown_simulator_platform_fails(self):
+        with self.assertRaises(ValueError):
+            get_jobs("Tool", ["linux-riscv64"])
+
+    def test_all_means_the_platforms_of_the_sdk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, platforms in (("A", "all"), ("B", "esp32p4")):
+                os.makedirs(os.path.join(directory, name))
+                with open(os.path.join(directory, name, "manifest.properties"), "w") as file:
+                    file.write(f"target.sdk=1.0.0\ntarget.platforms={platforms}\n")
+            matrix = get_matrix(directory, lambda version: ["esp32", "linux-x86_64"])
+            self.assertEqual([(job["app_name"], job["platform"]) for job in matrix["include"]], [("A", "esp32"), ("A", "linux-x86_64"), ("B", "esp32p4")])
+
+
+class MergeTest(unittest.TestCase):
+    def test_packages_of_an_app_are_merged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "downloaded")
+            common = {"manifest.properties": b"id=test", "icon.svg": b"<svg/>"}
+            write_package(os.path.join(source, "A-esp32", "test.app"), {**common, "bin/esp32/a.elf": b"esp32"})
+            write_package(os.path.join(source, "A-esp32s3", "test.app"), {**common, "bin/esp32s3/a.elf": b"esp32s3"})
+            write_package(os.path.join(source, "A-macos-arm64", "test.app"), {**common, "bin/macos-arm64/a.so": b"macos"})
+            write_package(os.path.join(source, "B-esp32", "other.app"), {"manifest.properties": b"id=other"})
+            output = os.path.join(directory, "release")
+            merge(source, output)
+            self.assertEqual(sorted(os.listdir(output)), ["other.app", "test.app"])
+            self.assertEqual(read_package(os.path.join(output, "test.app")), {
+                **common, "bin/esp32/a.elf": b"esp32", "bin/esp32s3/a.elf": b"esp32s3", "bin/macos-arm64/a.so": b"macos",
+            })
+
+    def test_packages_with_different_files_fail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "downloaded")
+            write_package(os.path.join(source, "esp32", "test.app"), {"manifest.properties": b"version.code=1"})
+            write_package(os.path.join(source, "esp32s3", "test.app"), {"manifest.properties": b"version.code=2"})
+            with self.assertRaises(SystemExit):
+                merge(source, os.path.join(directory, "release"))
 
 
 class S3Test(unittest.TestCase):
