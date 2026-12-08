@@ -25,6 +25,16 @@ inputs:
     description: The ESP-IDF version to build with
     required: false
     default: v6.1
+  sdk_channel:
+    description: >-
+      The SDK channel (develop, beta or stable) of apps without target.sdk, see TT_SDK_CHANNEL of tt.
+      Empty uses the git branch, which tt can't read in the ESP-IDF container, so it uses develop there.
+    required: false
+    default: ''
+  sdk_version:
+    description: The SDK version of apps without target.sdk, for the cache of the container image
+    required: false
+    default: ''
 
 runs:
   using: "composite"
@@ -66,9 +76,10 @@ runs:
         path: .
         # The export reset prevents an error when building other targets
         # The default environment variable is set to "esp32" by the GitHub Action
-        # tt runs in each app's folder, so it uses the SDK version of that app's manifest
+        # tt runs in each app's folder, so it uses the SDK version of that app's manifest, or of tactility.properties
+        # with the suffix of TT_SDK_CHANNEL: git can't read the branch in the container
         # TACTILITY_CCACHE_DIR points the SDK's compiler cache into the workspace, so it can be cached
-        command: 'export IDF_TARGET= && export TACTILITY_CCACHE_DIR="$(pwd)/.ccache" && bash .build-platform.sh "${{ inputs.tt_path }}" "${{ inputs.apps_dir }}" "${{ inputs.platform }}" "${{ inputs.apps }}" packages; result=$?; for d in "$TACTILITY_CCACHE_DIR"/*/; do [ -d "$d" ] && echo "ccache $d" && ccache -d "$d" -s; done; exit $result'
+        command: 'export IDF_TARGET= && export TT_SDK_CHANNEL="${{ inputs.sdk_channel }}" && export TACTILITY_CCACHE_DIR="$(pwd)/.ccache" && bash .build-platform.sh "${{ inputs.tt_path }}" "${{ inputs.apps_dir }}" "${{ inputs.platform }}" "${{ inputs.apps }}" packages; result=$?; for d in "$TACTILITY_CCACHE_DIR"/*/; do [ -d "$d" ] && echo "ccache $d" && ccache -d "$d" -s; done; exit $result'
     - name: 'Save compiler cache'
       if: always() && steps.type.outputs.simulator == 'false'
       uses: actions/cache/save@v4
@@ -103,10 +114,12 @@ runs:
         APPS_DIR: ${{ inputs.apps_dir }}
         APPS: ${{ inputs.apps }}
         PLATFORM: ${{ inputs.platform }}
+        SDK_VERSION: ${{ inputs.sdk_version }}
         CDN_URL: ${{ env.TT_CDN || 'https://cdn.tactilityproject.org' }}
       run: |
         # The SDK version of the first app: the image is named after it
         version=$(sed -n 's/^target\.sdk=//p' "$APPS_DIR/${APPS%%,*}/manifest.properties" | tr -d '\r')
+        version=${version:-$SDK_VERSION}
         commit=$(curl -fsSL -A apppublisher "$CDN_URL/sdk/$version/index.json" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("gitCommit", ""))')
         # The engine that tt picks
         if command -v podman > /dev/null; then engine=podman; else engine=docker; fi
@@ -134,6 +147,7 @@ runs:
         APPS_DIR: ${{ inputs.apps_dir }}
         PLATFORM: ${{ inputs.platform }}
         APPS: ${{ inputs.apps }}
+        TT_SDK_CHANNEL: ${{ inputs.sdk_channel }}
       run: bash .build-platform.sh "$TT_PATH" "$APPS_DIR" "$PLATFORM" "$APPS" packages
     # Also after failed apps, as the image was built
     - name: 'Export container image'

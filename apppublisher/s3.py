@@ -29,8 +29,8 @@ def get_endpoint_url(endpoint_url=None):
     return endpoint_url or None
 
 
-def publish_s3(path, sdk_version, bucket=DEFAULT_BUCKET, prefix=DEFAULT_PREFIX, index_only=False, endpoint_url=None, region=DEFAULT_REGION):
-    """Uploads to <prefix>/<sdk_version>/. The credentials are in S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY.
+def publish_s3(path, catalog, bucket=DEFAULT_BUCKET, prefix=DEFAULT_PREFIX, index_only=False, endpoint_url=None, region=DEFAULT_REGION):
+    """Uploads to <prefix>/<catalog>/. The credentials are in S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY.
     CDN_TOKEN_NAME and CDN_TOKEN_VALUE work too, from before the target was called s3."""
     import boto3
 
@@ -55,7 +55,7 @@ def publish_s3(path, sdk_version, bucket=DEFAULT_BUCKET, prefix=DEFAULT_PREFIX, 
         files_to_upload.sort(key=is_index_file)
     total = len(files_to_upload)
     for counter, file_name in enumerate(files_to_upload, start=1):
-        object_path = f"{prefix}/{sdk_version}/{file_name}"
+        object_path = f"{prefix}/{catalog}/{file_name}"
         print(f"[{counter}/{total}] Uploading {file_name} to {object_path}")
         try:
             s3.upload_file(os.path.join(path, file_name), bucket, object_path, ExtraArgs=get_upload_args(file_name))

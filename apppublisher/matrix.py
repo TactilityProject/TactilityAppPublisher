@@ -51,12 +51,16 @@ def load_sdk_platforms(sdk_version):
     return sorted(index.get("platforms", {}))
 
 
-def get_platforms(manifest, sdk_platforms):
+def get_platforms(manifest, sdk_platforms, sdk_version=None):
     """The platforms of an app. "all" means every platform of its SDK.
-    @param sdk_platforms a function that returns the platforms of an SDK version"""
+    @param sdk_platforms a function that returns the platforms of an SDK version
+    @param sdk_version the SDK version of a manifest without target.sdk, which tt resolves from tactility.properties"""
     platforms = [platform.strip() for platform in manifest.get("target.platforms", "").split(",") if platform.strip()]
     if platforms == ["all"]:
-        return sdk_platforms(manifest["target.sdk"])
+        version = manifest.get("target.sdk") or sdk_version
+        if not version:
+            raise ValueError(f"No SDK version for {manifest.get('id', '?')}: it has no target.sdk and none was given")
+        return sdk_platforms(version)
     return platforms
 
 
@@ -79,7 +83,7 @@ def get_jobs(app_platforms):
             for platform, apps in sorted(apps_per_platform.items())]
 
 
-def get_matrix(apps_dir, sdk_platforms=None):
+def get_matrix(apps_dir, sdk_platforms=None, sdk_version=None):
     if sdk_platforms is None:
         cache = {}
         def sdk_platforms(version):
@@ -89,13 +93,13 @@ def get_matrix(apps_dir, sdk_platforms=None):
     app_platforms = {}
     for app_name in get_app_names(apps_dir):
         manifest = read_properties_file(os.path.join(apps_dir, app_name, MANIFEST))
-        app_platforms[app_name] = get_platforms(manifest, sdk_platforms)
+        app_platforms[app_name] = get_platforms(manifest, sdk_platforms, sdk_version)
     return {"include": get_jobs(app_platforms)}
 
 
-def matrix(apps_dir):
+def matrix(apps_dir, sdk_version=None):
     """Prints the matrix, or writes it to the GITHUB_OUTPUT file when that is set"""
-    matrix_json = json.dumps(get_matrix(apps_dir))
+    matrix_json = json.dumps(get_matrix(apps_dir, sdk_version=sdk_version))
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
         with open(github_output, "a") as file:

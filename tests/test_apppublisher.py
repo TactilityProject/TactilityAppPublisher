@@ -13,7 +13,7 @@ from apppublisher.pages import publish_pages
 from apppublisher.manifest import get_translations
 from apppublisher.matrix import get_jobs, get_matrix
 from apppublisher.merge import merge
-from apppublisher.release import PAGE_SIZE, get_list_file_name, get_list_locales, manifest_config_to_flat_json, write_list_pages
+from apppublisher.release import PAGE_SIZE, get_catalog_folder, get_catalog_folders, get_list_file_name, get_list_locales, manifest_config_to_flat_json, write_list_pages
 from apppublisher.versions import bump_version
 
 
@@ -99,6 +99,24 @@ class ReleaseTest(unittest.TestCase):
             self.assertFalse(is_index_file(name), name)
 
 
+class CatalogTest(unittest.TestCase):
+    def test_catalog_of_a_release_and_a_beta(self):
+        self.assertEqual(get_catalog_folder("1.2.3"), "stable/1")
+        self.assertEqual(get_catalog_folder("2.0.0-beta.4"), "beta/2")
+
+    def test_catalog_before_1_0_has_the_minor_version(self):
+        self.assertEqual(get_catalog_folder("0.8.1"), "stable/0.8")
+        self.assertEqual(get_catalog_folder("0.10.0-beta.12"), "beta/0.10")
+
+    def test_other_sdks_are_not_published(self):
+        for version in ("0.8.0-dev", "1.0.0-rc.1", "1.0", "", "1.0.0-beta"):
+            self.assertIsNone(get_catalog_folder(version), version)
+
+    def test_betas_of_one_version_share_a_catalog(self):
+        folders = get_catalog_folders({"a": {"target.sdk": "0.8.0-beta.1"}, "b": {"target.sdk": "0.8.0-beta.2"}})
+        self.assertEqual(folders, {"beta/0.8"})
+
+
 class TranslatedListTest(unittest.TestCase):
     def make_translated_app(self):
         app = make_app(1, [])
@@ -173,6 +191,17 @@ class MatrixTest(unittest.TestCase):
             matrix = get_matrix(directory, lambda version: ["esp32", "linux-x86_64"])
             self.assertEqual([(job["platform"], job["apps"]) for job in matrix["include"]], [("esp32", "A"), ("esp32p4", "B"), ("linux-x86_64", "A")])
 
+    def test_without_target_sdk_the_given_sdk_version_is_used(self):
+        with tempfile.TemporaryDirectory() as directory:
+            os.makedirs(os.path.join(directory, "A"))
+            with open(os.path.join(directory, "A", "manifest.properties"), "w") as file:
+                file.write("target.platforms=all\n")
+            versions = []
+            get_matrix(directory, lambda version: versions.append(version) or ["esp32"], "0.8.0-beta.1")
+            self.assertEqual(versions, ["0.8.0-beta.1"])
+            with self.assertRaises(ValueError):
+                get_matrix(directory, lambda version: ["esp32"])
+
 
 class MergeTest(unittest.TestCase):
     def test_packages_of_an_app_are_merged(self):
@@ -223,14 +252,14 @@ class S3Test(unittest.TestCase):
 
 class PurgeTest(unittest.TestCase):
     def test_urls(self):
-        urls = get_purge_urls(["b.json", "a.app"], "0.8.0", "apps", "https://cdn.example.com/")
-        self.assertEqual(urls, ["https://cdn.example.com/apps/0.8.0/a.app", "https://cdn.example.com/apps/0.8.0/b.json"])
+        urls = get_purge_urls(["b.json", "a.app"], "stable/0.8", "apps", "https://cdn.example.com/")
+        self.assertEqual(urls, ["https://cdn.example.com/apps/stable/0.8/a.app", "https://cdn.example.com/apps/stable/0.8/b.json"])
 
     def test_without_token_nothing_happens(self):
         keep = {name: os.environ.pop(name, None) for name in ("CLOUDFLARE_ZONE_ID", "CLOUDFLARE_PURGE_CACHE_TOKEN")}
         try:
             with tempfile.TemporaryDirectory() as directory:
-                purge(directory, "0.8.0", "apps")
+                purge(directory, "stable/0.8", "apps")
         finally:
             for name, value in keep.items():
                 if value is not None:
@@ -241,8 +270,8 @@ class PagesTest(unittest.TestCase):
     def test_files_are_copied_to_the_bucket_layout(self):
         with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as site:
             Path(source, "index.json").write_text("{}")
-            publish_pages(source, "0.8.0", site)
-            self.assertTrue(Path(site, "apps", "0.8.0", "index.json").is_file())
+            publish_pages(source, "beta/0.8", site)
+            self.assertTrue(Path(site, "apps", "beta", "0.8", "index.json").is_file())
             self.assertTrue(Path(site, ".nojekyll").is_file())
 
 

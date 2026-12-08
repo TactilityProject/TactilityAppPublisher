@@ -1,6 +1,6 @@
 __pycache__/
 *.pyc
-sdk_version.txt
+catalog.txt
 release_files/
 site/
 .idea/

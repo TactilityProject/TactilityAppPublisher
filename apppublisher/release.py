@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, UTC
@@ -16,12 +17,34 @@ def get_versioned_file_name(manifest):
     return f"{app_id}-{version_code}.app"
 
 def get_os_version(manifest):
-    sdk = manifest["target.sdk"]
+    sdk = manifest.get("target.sdk", "")
+    if not sdk:
+        print(f"ERROR: No target.sdk in the package of {manifest.get('id', '?')}: build it with tt and the SDK tools of 0.8.0 or newer")
+        sys.exit(1)
     # Remove trailing hyphen suffix if present
     if "-" in sdk:
         return sdk.rsplit("-", 1)[0].strip()
     else:
         return sdk
+
+# A release SDK (1.2.0) or a beta SDK (1.2.0-beta.3). Other SDKs, such as -dev, are overwritten, so their apps aren't published.
+PUBLISHED_SDK_PATTERN = re.compile(r"^([0-9]+)\.([0-9]+)\.[0-9]+(-beta\.[0-9]+)?$")
+
+def get_catalog_folder(sdk_version):
+    """The catalog of the apps that are built against an SDK version, which the firmware of that version reads:
+    stable/<major> for a release, beta/<major> for a beta, with major and minor before 1.0.0 (stable/0.8).
+    @return None when apps of this SDK version aren't published"""
+    match = PUBLISHED_SDK_PATTERN.match(sdk_version)
+    if match is None:
+        return None
+    major, minor, beta = match.groups()
+    channel = "beta" if beta else "stable"
+    line = f"0.{minor}" if major == "0" else major
+    return f"{channel}/{line}"
+
+def get_catalog_folders(manifest_map):
+    """The catalog folders of the apps, with None for apps that aren't published"""
+    return {get_catalog_folder(manifest.get("target.sdk", "")) for manifest in manifest_map.values()}
 
 def check_and_get_sdk_version(manifest_map):
     """Ensure all apps target the same (simplified) SDK version and return it."""
@@ -224,9 +247,10 @@ def write_json(filepath, data):
         f.write(text)
 
 
-def release(app_directory, sdk_version_path="sdk_version.txt"):
+def release(app_directory, catalog_path="catalog.txt"):
     """Creates apps.json, the list pages and the details files next to the .app files, and renames the .app files.
-    @return the SDK version that all apps target"""
+    Writes the catalog folder to catalog_path, which is empty when the apps aren't published.
+    @return the catalog folder, or None"""
     manifest_map = {}
     if os.path.exists(app_directory):
         for file in os.listdir(app_directory):
@@ -240,11 +264,20 @@ def release(app_directory, sdk_version_path="sdk_version.txt"):
         if manifest is None:
             print(f"ERROR: No readable manifest.properties in {file_path}")
             sys.exit(1)
-    # All bundled apps must target the same SDK version, which becomes the path segment of the published files
+    # All bundled apps must target the same SDK version, without its suffix, and belong to the same catalog
     sdk_version = check_and_get_sdk_version(manifest_map)
-    with open(sdk_version_path, "w") as f:
-        f.write(sdk_version)
     print(f"SDK version: {sdk_version}")
+    catalog_folders = get_catalog_folders(manifest_map)
+    if len(catalog_folders) != 1:
+        print(f"ERROR: Apps belong to multiple catalogs: {sorted(str(folder) for folder in catalog_folders)}. Build all apps against the same release or beta SDK.")
+        sys.exit(1)
+    catalog_folder = next(iter(catalog_folders))
+    with open(catalog_path, "w") as f:
+        f.write(catalog_folder or "")
+    if catalog_folder is None:
+        print("Catalog: none, only apps that are built against a release or beta SDK are published")
+    else:
+        print(f"Catalog: {catalog_folder}")
     output_json = {
         "sdkVersion": sdk_version,
         "created": datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ'),
@@ -277,4 +310,4 @@ def release(app_directory, sdk_version_path="sdk_version.txt"):
         write_list_pages(app_directory, arch_list_header, output_json["apps"], apps_without_icon, arch)
         for locale in locales:
             write_list_pages(app_directory, list_header, output_json["apps"], apps_without_icon, arch, locale)
-    return sdk_version
+    return catalog_folder

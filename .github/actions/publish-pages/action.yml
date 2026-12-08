@@ -1,8 +1,8 @@
 name: Prepare GitHub Pages
 
 inputs:
-  sdk_version:
-    description: The SDK version, which is a path segment of the site
+  catalog:
+    description: The catalog folder (e.g. beta/0.8), which is a path segment of the site
     required: true
   prefix:
     description: The folder in the site
@@ -19,7 +19,7 @@ runs:
         path: release_files
     - name: 'Create the site'
       shell: bash
-      run: python "${{ github.action_path }}/../../../apppublisher.py" publish pages release_files --sdk "${{ inputs.sdk_version }}" --out site --prefix "${{ inputs.prefix }}"
+      run: python "${{ github.action_path }}/../../../apppublisher.py" publish pages release_files --catalog "${{ inputs.catalog }}" --out site --prefix "${{ inputs.prefix }}"
     - name: 'Upload the site'
       uses: actions/upload-pages-artifact@v3
       with:

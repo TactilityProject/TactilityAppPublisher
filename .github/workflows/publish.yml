@@ -6,7 +6,7 @@ on:
   workflow_call:
     inputs:
       target:
-        description: 'Where to publish on pushes to the default branch: s3, pages or both'
+        description: 'Where to publish on pushes to the publish branches: s3, pages or both'
         type: string
         default: s3
       apps_dir:
@@ -20,10 +20,10 @@ on:
       esp_idf_version:
         type: string
         default: v6.1
-      publish_ref:
-        description: The ref that publishes. Other refs only build.
+      publish_branches:
+        description: The branches that publish, separated by spaces. Other branches and pull requests only build.
         type: string
-        default: refs/heads/main
+        default: beta stable
       warm_cache_app:
         description: Unused. A job per platform builds all apps, so it fills its own caches.
         type: string
@@ -84,6 +84,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      sdk_channel: ${{ steps.sdk.outputs.channel }}
+      sdk_version: ${{ steps.sdk.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,8 +95,38 @@ jobs:
           repository: TactilityProject/TactilityAppPublisher
           path: .apppublisher
           persist-credentials: false
+      # The SDK of apps without target.sdk: tt adds the suffix of the channel to sdk.version of tactility.properties.
+      # The channel is that of the branch, or of the branch that a pull request targets.
+      - id: sdk
+        env:
+          BRANCH: ${{ github.base_ref || github.ref_name }}
+          APPS_DIR: ${{ inputs.apps_dir }}
+          TT_PATH: ${{ inputs.tt_path }}
+        run: |
+          case "$BRANCH" in
+            beta|stable) channel="$BRANCH" ;;
+            *) channel=develop ;;
+          esac
+          # An app without target.sdk, so the version is that of tactility.properties. Else any app.
+          manifests=$(find "$APPS_DIR" -mindepth 2 -maxdepth 2 -name manifest.properties | sort)
+          if [ -z "$manifests" ]; then
+            echo "::error::No apps found in $APPS_DIR"
+            exit 1
+          fi
+          manifest=$(grep -L '^target\.sdk=' $manifests | head -n 1)
+          manifest=${manifest:-$(echo "$manifests" | head -n 1)}
+          version=$(cd "$(dirname "$manifest")" && TT_SDK_CHANNEL="$channel" python3 "$GITHUB_WORKSPACE/$TT_PATH" sdk | awk 'NR == 1 { print $1 }')
+          if ! echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::No SDK version found for $manifest: $version"
+            exit 1
+          fi
+          echo "SDK $version (channel $channel)"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: set-matrix
-        run: python3 .apppublisher/apppublisher.py matrix --apps-dir "${{ inputs.apps_dir }}"
+        env:
+          SDK_VERSION: ${{ steps.sdk.outputs.version }}
+        run: python3 .apppublisher/apppublisher.py matrix --apps-dir "${{ inputs.apps_dir }}" --sdk-version "$SDK_VERSION"
   # A job per platform, which builds all apps of that platform: the checkout, the ESP-IDF container and the SDK
   # download happen once per platform. A simulator platform runs on a runner of its operating system.
   Build:
@@ -114,11 +146,13 @@ jobs:
           apps_dir: ${{ inputs.apps_dir }}
           tt_path: ${{ inputs.tt_path }}
           esp_idf_version: ${{ inputs.esp_idf_version }}
+          sdk_channel: ${{ needs.GenerateAppMatrix.outputs.sdk_channel }}
+          sdk_version: ${{ needs.GenerateAppMatrix.outputs.sdk_version }}
   Bundle:
     runs-on: ubuntu-latest
     needs: [Build]
     outputs:
-      sdk_version: ${{ steps.release.outputs.sdk_version }}
+      catalog: ${{ steps.release.outputs.catalog }}
     steps:
       - uses: actions/checkout@v4
       - id: release
@@ -126,11 +160,11 @@ jobs:
   PublishS3:
     runs-on: ubuntu-latest
     needs: [Bundle]
-    if: github.event_name == 'push' && github.ref == inputs.publish_ref && (inputs.target == 's3' || inputs.target == 'both')
+    if: github.event_name == 'push' && github.ref_type == 'branch' && contains(format(' {0} ', inputs.publish_branches), format(' {0} ', github.ref_name)) && (inputs.target == 's3' || inputs.target == 'both')
     steps:
       - uses: TactilityProject/TactilityAppPublisher/.github/actions/publish-s3@main
         with:
-          sdk_version: ${{ needs.Bundle.outputs.sdk_version }}
+          catalog: ${{ needs.Bundle.outputs.catalog }}
           bucket: ${{ inputs.bucket }}
           prefix: ${{ inputs.prefix }}
           endpoint_url: ${{ inputs.endpoint_url }}
@@ -143,11 +177,11 @@ jobs:
   BuildPages:
     runs-on: ubuntu-latest
     needs: [Bundle]
-    if: github.event_name == 'push' && github.ref == inputs.publish_ref && (inputs.target == 'pages' || inputs.target == 'both')
+    if: github.event_name == 'push' && github.ref_type == 'branch' && contains(format(' {0} ', inputs.publish_branches), format(' {0} ', github.ref_name)) && (inputs.target == 'pages' || inputs.target == 'both')
     steps:
       - uses: TactilityProject/TactilityAppPublisher/.github/actions/publish-pages@main
         with:
-          sdk_version: ${{ needs.Bundle.outputs.sdk_version }}
+          catalog: ${{ needs.Bundle.outputs.catalog }}
           prefix: ${{ inputs.prefix }}
   DeployPages:
     runs-on: ubuntu-latest

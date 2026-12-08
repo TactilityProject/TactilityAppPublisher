@@ -1,9 +1,9 @@
 name: Release apps
 
 outputs:
-  sdk_version:
-    description: 'Common SDK version shared by all bundled apps'
-    value: ${{ steps.release.outputs.sdk_version }}
+  catalog:
+    description: 'The catalog folder of the apps (e.g. beta/0.8), empty when they are not published'
+    value: ${{ steps.release.outputs.catalog }}
 
 runs:
   using: 'composite'
@@ -20,8 +20,8 @@ runs:
       id: release
       shell: bash
       run: |
-        python "${{ github.action_path }}/../../../apppublisher.py" release release_files/ --sdk-version-file sdk_version.txt
-        echo "sdk_version=$(cat sdk_version.txt)" >> "$GITHUB_OUTPUT"
+        python "${{ github.action_path }}/../../../apppublisher.py" release release_files/ --catalog-file catalog.txt
+        echo "catalog=$(cat catalog.txt)" >> "$GITHUB_OUTPUT"
     - name: 'Upload Artifact'
       uses: actions/upload-artifact@v4
       with:

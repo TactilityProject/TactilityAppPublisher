@@ -11,8 +11,8 @@ DEFAULT_BASE_URL = "https://cdn.tactilityproject.org"
 URLS_PER_REQUEST = 30
 
 
-def get_purge_urls(file_names, sdk_version, prefix, base_url=DEFAULT_BASE_URL):
-    return [f"{base_url.rstrip('/')}/{prefix}/{sdk_version}/{name}" for name in sorted(file_names)]
+def get_purge_urls(file_names, catalog, prefix, base_url=DEFAULT_BASE_URL):
+    return [f"{base_url.rstrip('/')}/{prefix}/{catalog}/{name}" for name in sorted(file_names)]
 
 
 def _purge_batch(zone_id, token, urls):
@@ -37,8 +37,8 @@ def _purge_batch(zone_id, token, urls):
     return True
 
 
-def purge(path, sdk_version, prefix, base_url=DEFAULT_BASE_URL):
-    """Purges <base_url>/<prefix>/<sdk_version>/<file> for the files in path. Reads CLOUDFLARE_ZONE_ID and
+def purge(path, catalog, prefix, base_url=DEFAULT_BASE_URL):
+    """Purges <base_url>/<prefix>/<catalog>/<file> for the files in path. Reads CLOUDFLARE_ZONE_ID and
     CLOUDFLARE_PURGE_CACHE_TOKEN. Without them, or when the purge fails, it only prints a warning: the files then
     refresh when their cache expires."""
     zone_id = os.environ.get("CLOUDFLARE_ZONE_ID", "")
@@ -49,7 +49,7 @@ def purge(path, sdk_version, prefix, base_url=DEFAULT_BASE_URL):
     if not os.path.isdir(path):
         print(f"WARNING: Path not found: {path}")
         return
-    urls = get_purge_urls(os.listdir(path), sdk_version, prefix, base_url)
+    urls = get_purge_urls(os.listdir(path), catalog, prefix, base_url)
     purged = 0
     for start in range(0, len(urls), URLS_PER_REQUEST):
         batch = urls[start:start + URLS_PER_REQUEST]

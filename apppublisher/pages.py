@@ -8,13 +8,13 @@ import sys
 from .s3 import DEFAULT_PREFIX
 
 
-def publish_pages(path, sdk_version, out, prefix=DEFAULT_PREFIX):
-    """Copies the files to <out>/<prefix>/<sdk_version>/, the same layout as the bucket.
+def publish_pages(path, catalog, out, prefix=DEFAULT_PREFIX):
+    """Copies the files to <out>/<prefix>/<catalog>/, the same layout as the bucket.
     The result is a site folder for actions/upload-pages-artifact. Existing files in out are kept,
-    so that the folders of other SDK versions stay in the site."""
+    so that the folders of other catalogs stay in the site."""
     if not os.path.isdir(path):
         sys.exit(f"Path not found: {path}")
-    destination = os.path.join(out, prefix, sdk_version)
+    destination = os.path.join(out, prefix, catalog)
     os.makedirs(destination, exist_ok=True)
     files = sorted(os.listdir(path))
     for file_name in files:
