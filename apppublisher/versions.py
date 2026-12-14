@@ -8,6 +8,8 @@ from pathlib import Path
 MANIFEST = "manifest.properties"
 VERSION_CODE_KEY = "version.code"
 VERSION_NAME_KEY = "version.name"
+# Files that aren't part of an app package, such as UI automation scripts: changing them needs no version bump
+IGNORED_SUFFIXES = (".auto",)
 
 
 def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -36,6 +38,8 @@ def get_changed_apps(base_ref: str, apps_dir: str) -> set[str]:
     result = run(["git", "diff", base_ref, "--name-only", "--", apps_dir])
     apps: set[str] = set()
     for line in result.stdout.splitlines():
+        if line.endswith(IGNORED_SUFFIXES):
+            continue
         parts = line.split("/")
         if len(parts) >= 2 and parts[0] == apps_dir:
             apps.add(parts[1])
