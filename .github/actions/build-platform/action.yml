@@ -36,6 +36,13 @@ inputs:
     required: false
     default: ''
 
+  test_command:
+    description: >-
+      A command that tests the apps after they were built, run from the root of the repository. Empty runs no tests.
+      It runs after the packages were uploaded, so failed tests don't hold back the packages of this platform.
+    required: false
+    default: ''
+
 runs:
   using: "composite"
   steps:
@@ -171,3 +178,11 @@ runs:
         name: packages-${{ inputs.platform }}
         path: packages/*.app
         retention-days: 30
+
+    - name: 'Test'
+      if: inputs.test_command != ''
+      shell: bash
+      env:
+        TEST_COMMAND: ${{ inputs.test_command }}
+        TT_SDK_CHANNEL: ${{ inputs.sdk_channel }}
+      run: bash -c "$TEST_COMMAND"

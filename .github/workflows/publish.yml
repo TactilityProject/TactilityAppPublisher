@@ -24,6 +24,16 @@ on:
         description: The branches that publish, separated by spaces. Other branches and pull requests only build.
         type: string
         default: beta stable
+      test_command:
+        description: >-
+          A command that tests the apps, run in the Build job of test_platform after its apps were built, from the
+          root of the repository. Empty runs no tests.
+        type: string
+        default: ''
+      test_platform:
+        description: The platform whose Build job runs test_command
+        type: string
+        default: linux-x86_64
       warm_cache_app:
         description: Unused. A job per platform builds all apps, so it fills its own caches.
         type: string
@@ -148,6 +158,7 @@ jobs:
           esp_idf_version: ${{ inputs.esp_idf_version }}
           sdk_channel: ${{ needs.GenerateAppMatrix.outputs.sdk_channel }}
           sdk_version: ${{ needs.GenerateAppMatrix.outputs.sdk_version }}
+          test_command: ${{ matrix.platform == inputs.test_platform && inputs.test_command || '' }}
   Bundle:
     runs-on: ubuntu-latest
     needs: [Build]

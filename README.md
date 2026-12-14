@@ -60,6 +60,8 @@ Options (`with:`):
 | `tt_path` | `tt.py` | The `tt.py` of the project, relative to its root |
 | `esp_idf_version` | `v6.1` | |
 | `publish_branches` | `beta stable` | The branches that publish, separated by spaces. Other branches and pull requests only build |
+| `test_command` | | A command that tests the apps, run from the root of the repository in the Build job of `test_platform`, after its apps were built and their packages uploaded. Empty runs no tests |
+| `test_platform` | `linux-x86_64` | The platform whose Build job runs `test_command` |
 | `warm_cache_app` | | Unused, kept for existing callers |
 | `bucket`, `prefix` | `tactility`, `apps` | Where files go in the bucket, and the folder in the Pages site |
 | `endpoint_url`, `region` | empty, `auto` | The S3 service, see below |
